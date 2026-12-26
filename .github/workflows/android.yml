@@ -21,7 +21,9 @@ jobs:
       - name: Build and verify the APK
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
           curl --fail --silent --show-error --location \
             https://downloads.gradle.org/distributions/gradle-8.10.2-bin.zip \
             --output "$RUNNER_TEMP/gradle.zip"
