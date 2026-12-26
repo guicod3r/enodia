@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application' version '8.8.2'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+def enodiaVersion = (file('../pyproject.toml').text =~ /(?m)^version = "([^"]+)"/)[0][1]
+def pythonSources = layout.buildDirectory.dir('enodia-python')
+
+android {
+    namespace 'uy.enodia.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'uy.enodia.app'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "${enodiaVersion}-preview"
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+def stageEnodia = tasks.register('stageEnodia', Sync) {
+    inputs.property('enodiaVersion', enodiaVersion)
+    into(pythonSources)
+    from('../enodia') {
+        into('enodia')
+        include 'android.py', 'crossings.py', 'draw.py', 'fingerprint.py', 'geocode.py',
+                'geotag.py', 'netlog.py', 'reconcile.py', 'streets.py', 'system.py', 'track.py'
+    }
+    doLast {
+        // The installed desktop package has a metadata lookup and imports desktop drivers.
+        pythonSources.get().file('enodia/__init__.py').asFile.text =
+                "__version__ = '${enodiaVersion}'\n"
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.11'
+    }
+    sourceSets {
+        main {
+            srcDir(pythonSources.get().asFile)
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name.startsWith('merge') && name.endsWith('PythonSources')) {
+        dependsOn(stageEnodia)
+    }
+}

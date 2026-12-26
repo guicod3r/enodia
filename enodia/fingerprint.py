@@ -41,11 +41,15 @@ from itertools import accumulate, pairwise, repeat
 from math import cos, exp, log, radians, sqrt
 from pathlib import Path
 from statistics import mean, median
-from typing import Any, Self, overload
+from typing import TYPE_CHECKING, Any, Self, overload
 
-import ifpeek
+try:
+    import ifpeek
+except ModuleNotFoundError as error:
+    if error.name != "ifpeek":
+        raise
+    ifpeek = None  # The Android app supplies observations to LiveRun directly.
 
-from enodia.channels import ChannelPlanner
 from enodia.geocode import MAX_WALKING_SPEED_MS
 from enodia.netlog import (
     LogRecord,
@@ -77,6 +81,11 @@ from enodia.reconcile import (
     swept_by_any,
 )
 from enodia.streets import EARTH_RADIUS_M, StreetMap
+
+if TYPE_CHECKING:
+    from ifpeek import WifiScan
+
+    from enodia.channels import ChannelPlanner
 
 # --- A place, in a frame that does not depend on which walk saw it -----------
 
@@ -2220,6 +2229,8 @@ def scan_now(
     """
     if isinstance(interfaces, str):
         interfaces = [interfaces]
+    if ifpeek is None:
+        raise RadioBlocked("Live Linux scans require ifpeek")
     cards = list(interfaces) if interfaces else ifpeek.get_wifi_interfaces()
     if not cards:
         raise RadioBlocked("no Wi-Fi interface found")
@@ -2271,8 +2282,9 @@ def scan_now(
     return InView([*seen.values(), *anonymous], swept_by_any(answered))
 
 
-def _fresh_scan(card: str, frequencies: frozenset[int] | None) -> ifpeek.WifiScan:
+def _fresh_scan(card: str, frequencies: frozenset[int] | None) -> WifiScan:
     """A fresh scan of `card`, of those frequencies only, or of every one for None."""
+    assert ifpeek is not None
     return ifpeek.wifi_scan(interface=card, fresh=True, frequencies=frequencies)
 
 

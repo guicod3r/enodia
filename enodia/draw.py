@@ -659,7 +659,7 @@ ZOOM_SCRIPT = """
   early.ready = true;
   early.pressed.forEach(function (id) { document.getElementById(id).click(); });
   // Not while the map is being dragged: a reload then would drop it mid-move.
-  (function again() {
+  if (%RELOAD% > 0) (function again() {
     setTimeout(function () { if (held) { again(); } else { location.reload(); } }, %RELOAD%);
   })();
 })();
@@ -738,7 +738,7 @@ def live_map(
     trail: Sequence[Place],
     said: str,
     streets: StreetMap | None = None,
-    interval: float = 5.0,
+    interval: float | None = 5.0,
     width: float = WIDTH,
     *,
     notes: Sequence[str] = (),
@@ -778,6 +778,8 @@ def live_map(
     `gps` is where a GPS that goes along had you last, a diamond over whatever is
     there, in a ring of the metres it put its own error at, where it gave one. The
     answer within that ring is as near as this GPS can tell.
+
+    `interval=None` leaves page updates to the host, such as the Android app.
     """
     places = mapped_places(known)
     frame = Frame.around(places or [(0.0, 0.0)], width)
@@ -905,13 +907,18 @@ def live_map(
             _dark("html.dark"),
         ]
     )
-    reload_s = max(round(interval), 1)
+    reload_s = max(round(interval), 1) if interval is not None else 0
     panel = _panel(notes, written, reload_s)
     return "\n".join(
         [
             "<!DOCTYPE html>",
             '<html><head><meta charset="utf-8">',
-            f'<noscript><meta http-equiv="refresh" content="{reload_s}"></noscript>',
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            *(
+                [f'<noscript><meta http-equiv="refresh" content="{reload_s}"></noscript>']
+                if reload_s
+                else []
+            ),
             f"<title>Enodia: {_escape(said)}</title>",
             f"<style>{style}</style>",
             f"<script>{EARLY_SCRIPT}</script></head><body>",
