@@ -161,7 +161,23 @@ def test_library_reopens_old_maps_and_keeps_alternative_signatures_when_merging(
         assert page is not None
         assert target in page
         assert "Sin coincidencia en el mapa" not in page
+        assert 'class="you here"' in page
+        assert 'data-screen-radius="11"' in page
 
     original = android.Guide(data, START_US, "aaaa1111")
     other = json.dumps([access_point(2, START_US + 200_000)])
-    assert "Sin coincidencia en el mapa" in original.observe(other, START_US + 300_000, WALL_MS)
+    missing = original.observe(other, START_US + 300_000, WALL_MS)
+    assert missing is not None
+    assert "Sin coincidencia en el mapa" in missing
+    assert 'class="you ' not in missing
+    assert "0 de 1 redes en el mapa" in original.status
+
+    # One of six networks matches this fingerprint: a candidate clears the
+    # matching floor, but the live run does not yet consider itself on the map.
+    provisional = android.Guide(data, START_US, "aaaa1111")
+    noisy = json.dumps([access_point(i, START_US + 200_000) for i in range(1, 7)])
+    page = provisional.observe(noisy, START_US + 300_000, WALL_MS)
+    assert page is not None
+    assert 'class="you unsure"' in page
+    assert "Posición aproximada" in provisional.status
+    assert "1 de 6 redes en el mapa" in provisional.status

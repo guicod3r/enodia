@@ -7,6 +7,7 @@ from collections import deque
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from enodia.android_maps import Library, svg_page
 from enodia.crossings import notebook_from_gps, notebook_text
@@ -227,15 +228,18 @@ class Guide:
         self._pending: deque[InView] = deque()
         self._recent: deque[tuple[float, float]] = deque(maxlen=12)
         self.wifi = AndroidWifi(started_us)
-        run = LiveRun(self.known, Pace.of(self.known))
-        self.steps = run.follow(iter(self._pending.popleft, None), lambda: self.wifi.latest / 1e6)
+        self.run = LiveRun(self.known, Pace.of(self.known))
+        self.steps = self.run.follow(
+            iter(self._pending.popleft, None), lambda: self.wifi.latest / 1e6
+        )
+        self.status = "Esperando una lectura Wi-Fi"
 
     def preview(self) -> str:
         return live_map(
             self.known,
             None,
             (),
-            "Esperando una lectura Wi-Fi",
+            self.status,
             self.streets,
             None,
             routes=self.routes,
@@ -247,12 +251,37 @@ class Guide:
             return None
         self._pending.append(InView(scan.networks, scan.swept))
         step = next(self.steps)
-        shown = step.shown
-        if shown is not None and (place := shown.place.coordinates) is not None:
-            self._recent.append(place)
-        said = "Sin coincidencia en el mapa" if shown is None else shown.place.describe()
-        if shown is not None and step.found is None:
-            said = f"Última posición estimada · {said}"
+        estimate = step.shown or step.found
+        common = len(self.run.mapped.intersection(one.key for one in scan.networks))
+        state: Literal["here", "unsure", "lost"] = "lost"
+        if estimate is None:
+            said = (
+                "Redes reconocidas, todavía sin posición"
+                if common
+                else "Sin coincidencia en el mapa"
+            )
+        else:
+            place = estimate.place.coordinates
+            if place is None:
+                said = "Coincidencia con el mapa, sin coordenadas para el marcador"
+            else:
+                if step.found is not None and (not self._recent or self._recent[-1] != place):
+                    self._recent.append(place)
+                if step.found is None:
+                    label = "Última posición estimada"
+                elif step.shown is None or estimate.uncertain:
+                    state, label = "unsure", "Posición aproximada"
+                else:
+                    state, label = "here", "Posición estimada por Wi-Fi"
+                said = f"{label} · {estimate.place.describe()}"
+        self.status = f"{said} · {common} de {len(scan.networks)} redes en el mapa"
         return live_map(
-            self.known, shown, tuple(self._recent), said, self.streets, None, routes=self.routes
+            self.known,
+            estimate,
+            tuple(self._recent),
+            said,
+            self.streets,
+            None,
+            routes=self.routes,
+            position_state=state,
         )

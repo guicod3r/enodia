@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from math import atan2, cos, degrees, log10, radians
-from typing import Self
+from typing import Literal, Self
 
 from enodia.fingerprint import Band, Fingerprint, Location
 from enodia.reconcile import Reconciliation
@@ -573,6 +573,7 @@ ZOOM_SCRIPT = """
   var box = svg.viewBox.baseVal;
   var W = box.width, H = box.height, least = W / 30;
   var here = (svg.getAttribute("data-here") || "").split(",").map(Number);
+  var marker = svg.querySelectorAll("[data-screen-radius]");
   var early = window.enodia;
   var saved = new URLSearchParams(early.state);
   var asked = (saved.get("view") || "").split(",").map(Number);
@@ -586,6 +587,17 @@ ZOOM_SCRIPT = """
     : root.classList.contains("light") ? "light" : "";
   function dark() { return theme ? theme === "dark" : system.matches; }
   function tall() { return view.w * H / W; }
+  function sizeMarker() {
+    if (!marker.length) { return; }
+    var matrix = svg.getScreenCTM();
+    var scale = matrix && Math.hypot(matrix.a, matrix.b);
+    if (scale) {
+      marker.forEach(function (ring) {
+        ring.setAttribute("r", Number(ring.dataset.screenRadius) / scale);
+      });
+    }
+  }
+  window.addEventListener("resize", sizeMarker);
   function show() {
     view.w = Math.min(Math.max(view.w, least), W);
     if (view.follow && here.length === 2 && view.w < W) {
@@ -595,14 +607,17 @@ ZOOM_SCRIPT = """
     view.x = Math.min(Math.max(view.x, 0), W - view.w);
     view.y = Math.min(Math.max(view.y, 0), H - tall());
     svg.setAttribute("viewBox", [view.x, view.y, view.w, tall()].join(" "));
+    sizeMarker();
     var whole = view.w >= W, kept = [];
     if (!whole) {
       kept.push("view=" + [view.x.toFixed(1), view.y.toFixed(1), view.w.toFixed(1)].join(","));
       if (view.follow) { kept.push("follow"); }
     }
     if (theme) { kept.push("theme=" + theme); }
-    history.replaceState(null, "", kept.length ? "#" + kept.join("&")
-      : location.pathname + location.search);
+    try {
+      history.replaceState(null, "", kept.length ? "#" + kept.join("&")
+        : location.pathname + location.search);
+    } catch (e) {}
     try { sessionStorage.setItem(early.key, kept.join("&")); } catch (e) {}
     document.getElementById("follow").classList.toggle("on", view.follow && !whole);
     root.classList.toggle("dark", theme === "dark");
@@ -746,6 +761,7 @@ def live_map(
     band: Band | None = None,
     gps: tuple[Place, float | None] | None = None,
     routes: Sequence[Line] = (),
+    position_state: Literal["here", "unsure", "lost"] | None = None,
 ) -> str:
     """One moment of `--locate --watch`, as a page that reloads itself every interval.
 
@@ -782,13 +798,18 @@ def live_map(
 
     `interval=None` leaves page updates to the host, such as the Android app.
     Each line in `routes` draws a saved walk under its fingerprints.
+    `position_state` shows a screen-sized marker at the supplied estimate.
     """
     places = mapped_places(known)
-    frame = Frame.around(places or [(0.0, 0.0)], width)
+    position = found.place.coordinates if position_state is not None and found is not None else None
+    extent = [*places, position] if position is not None else places
+    frame = Frame.around(extent or [(0.0, 0.0)], width)
     shown = [place for place in trail if frame.holds(place)]
+    if position_state is None and shown:
+        position = shown[-1]
     here = ""
-    if shown:
-        here = f' data-here="{frame.x(shown[-1][1]):.1f},{frame.y(shown[-1][0]):.1f}"'
+    if position is not None:
+        here = f' data-here="{frame.x(position[1]):.1f},{frame.y(position[0]):.1f}"'
     out = [
         (
             f'<svg id="map" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {frame.width:.0f} '
@@ -804,7 +825,7 @@ def live_map(
         for route in routes
         if len(route) > 1
     ]
-    state = "lost" if found is None else "unsure" if found.uncertain else "here"
+    state = position_state or ("lost" if found is None else "unsure" if found.uncertain else "here")
     colour = STATES[state][0]
     if band is not None and band.pieces:
         # One path for all of it, so that where two pieces meet at a corner the
@@ -837,8 +858,8 @@ def live_map(
             f'cy="{frame.y(elsewhere[0]):.1f}" r="6" fill="none" stroke="{UNSURE}" '
             'stroke-width="2.5"/>'
         )
-    if shown:
-        lat, lon = shown[-1]
+    if position is not None:
+        lat, lon = position
         x, y = frame.x(lon), frame.y(lat)
         if found is not None and found.scattered_m:
             radius = max(frame.pixels(found.scattered_m), 9.0)
@@ -846,10 +867,23 @@ def live_map(
                 f'<circle class="ring {state}" cx="{x:.1f}" cy="{y:.1f}" r="{radius:.1f}" '
                 f'fill="{colour}" fill-opacity="0.12" stroke="{colour}" stroke-width="1"/>'
             )
-        out.append(
-            f'<circle class="you {state}" cx="{x:.1f}" cy="{y:.1f}" r="7" fill="{colour}" '
-            f'stroke="{PAPER}" stroke-width="2.5"/>'
-        )
+        if position_state is None:
+            out.append(
+                f'<circle class="you {state}" cx="{x:.1f}" cy="{y:.1f}" r="7" fill="{colour}" '
+                f'stroke="{PAPER}" stroke-width="2.5"/>'
+            )
+        else:
+            out += [
+                (
+                    f'<circle class="ring {state}" cx="{x:.1f}" cy="{y:.1f}" r="22" '
+                    f'data-screen-radius="19" fill="{colour}" fill-opacity="0.23"/>'
+                ),
+                (
+                    f'<circle class="you {state}" cx="{x:.1f}" cy="{y:.1f}" r="13" '
+                    f'data-screen-radius="11" fill="{colour}" stroke="{PAPER}" stroke-width="3" '
+                    f'vector-effect="non-scaling-stroke"><title>{_escape(said)}</title></circle>'
+                ),
+            ]
     if gps is not None and frame.holds(gps[0]):
         (lat, lon), error_m = gps
         x, y = frame.x(lon), frame.y(lat)

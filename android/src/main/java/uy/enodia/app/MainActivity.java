@@ -48,7 +48,7 @@ public final class MainActivity extends Activity {
     private static final String TAG = "Enodia";
     private static final long GUIDE_CACHE_US = 15_000_000;
 
-    private record ScanUpdate(String page, JSONObject snapshot) { }
+    private record ScanUpdate(String page, String position, JSONObject snapshot) { }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final LinkedHashMap<String, JSONObject> journal = new LinkedHashMap<>();
@@ -61,6 +61,7 @@ public final class MainActivity extends Activity {
     private int scans;
     private int fixes;
     private int networks;
+    private String guideStatus;
     private WifiManager wifi;
     private WifiScanner scanner;
     private LocationManager gps;
@@ -401,6 +402,7 @@ public final class MainActivity extends Activity {
         showMode(Mode.BUSY, "Preparando el recorrido…");
         map.setVisibility(View.GONE);
         scans = fixes = networks = 0;
+        guideStatus = "Esperando una lectura Wi-Fi";
         journal.clear();
         journalButton.setText("Redes");
         association.setText("");
@@ -459,11 +461,16 @@ public final class MainActivity extends Activity {
             PyObject answer = session.callAttr("observe", payload, now, wall);
             if (answer == null || source == Mode.MAP && answer.toInt() == 0) return null;
             var snapshot = new JSONObject(session.get("wifi").callAttr("snapshot").toString());
-            return new ScanUpdate(source == Mode.GUIDE ? answer.toString() : null, snapshot);
+            return source == Mode.GUIDE
+                    ? new ScanUpdate(answer.toString(), session.get("status").toString(), snapshot)
+                    : new ScanUpdate(null, null, snapshot);
         }, update -> {
             readingWifi = false;
             if (source != mode || update == null) return;
-            if (update.page() != null) showPage(update.page());
+            if (update.page() != null) {
+                guideStatus = update.position();
+                showPage(update.page());
+            }
             scanner.markReading(update.snapshot().optLong("timestamp"));
             JSONArray seen = update.snapshot().optJSONArray("networks");
             networks = seen.length();
@@ -483,7 +490,7 @@ public final class MainActivity extends Activity {
             status.setText("Escaneos nuevos: " + scans + " · GPS: " + fixes
                     + " · Redes en el último escaneo: " + networks);
         } else {
-            status.setText("Guiándote por Wi-Fi · Escaneos nuevos: " + scans);
+            status.setText("Escaneos nuevos: " + scans + "\n" + guideStatus);
         }
     }
 
