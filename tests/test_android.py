@@ -181,3 +181,11 @@ def test_library_reopens_old_maps_and_keeps_alternative_signatures_when_merging(
     assert 'class="you unsure"' in page
     assert "Posición aproximada" in provisional.status
     assert "1 de 6 redes en el mapa" in provisional.status
+    compact = provisional.observe(
+        json.dumps([access_point(1, START_US + 400_000)]), START_US + 500_000, WALL_MS, True
+    )
+    assert compact is not None
+    update = json.loads(compact)
+    assert update["here"] is not None
+    assert '<circle class="you here"' in update["layer"]
+    assert "<svg" not in update["layer"]

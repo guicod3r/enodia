@@ -11,7 +11,7 @@ from typing import Literal
 
 from enodia.android_maps import Library, svg_page
 from enodia.crossings import notebook_from_gps, notebook_text
-from enodia.draw import live_map, svg_map
+from enodia.draw import Frame, live_map, mapped_places, svg_map
 from enodia.fingerprint import InView, LiveRun, Pace, add_outing
 from enodia.geocode import around, drawn_surroundings, post_overpass, surroundings_query
 from enodia.geotag import read_gps
@@ -225,6 +225,7 @@ class Guide:
         self.known, self.streets, self.routes = library.content(sources)
         if not self.known:
             raise ValueError("Primero generá un mapa con Mapear.")
+        self.frame = Frame.around(mapped_places(self.known) or [(0.0, 0.0)])
         self._pending: deque[InView] = deque()
         self._recent: deque[tuple[float, float]] = deque(maxlen=12)
         self.wifi = AndroidWifi(started_us)
@@ -243,9 +244,12 @@ class Guide:
             self.streets,
             None,
             routes=self.routes,
+            fixed_frame=self.frame,
         )
 
-    def observe(self, payload: str, now_us: int, wall_ms: int) -> str | None:
+    def observe(
+        self, payload: str, now_us: int, wall_ms: int, position_only: bool = False
+    ) -> str | None:
         scan = self.wifi.observe(payload, now_us, wall_ms, 1)
         if scan is None:
             return None
@@ -284,4 +288,6 @@ class Guide:
             None,
             routes=self.routes,
             position_state=state,
+            fixed_frame=self.frame,
+            position_only=position_only,
         )

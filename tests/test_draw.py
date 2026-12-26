@@ -1,6 +1,9 @@
 """Tests for drawing the walk as a plan."""
 
+import json
 import re
+import shutil
+import subprocess
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -425,6 +428,91 @@ def test_the_live_map_zooms_and_keeps_its_zoom_across_the_reload():
     (here,) = re.findall(r'data-here="([0-9.]+),([0-9.]+)"', page)
     assert f'cx="{here[0]}" cy="{here[1]}" r="7"' in page
     assert 'data-here="' not in live_map(fingerprints(), None, [], "not on the map")
+
+
+def test_the_android_map_keeps_follow_and_zoom_when_the_position_disappears():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is needed to run the map's JavaScript")
+
+    known = fingerprints()
+    frame = Frame.around(CORNERS)
+    page = live_map(
+        known, found(), [], "Here", interval=None, fixed_frame=frame, position_state="here"
+    )
+    script = next(
+        part
+        for part in re.findall(r"<script>([\s\S]+?)</script>", page)
+        if "updatePosition" in part
+    )
+    shifted = replace(found(), place=replace(found().place, lon=-56.1891))
+    lost = live_map(
+        known, None, [], "Waiting", fixed_frame=frame, position_state="lost", position_only=True
+    )
+    located = live_map(
+        known, shifted, [], "Found", fixed_frame=frame, position_state="here", position_only=True
+    )
+    assert "<svg" not in located
+    check = """
+        const assert = require('node:assert/strict');
+        const fs = require('node:fs');
+        const vm = require('node:vm');
+        const {script, lost, located} = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const nodes = {};
+        const classList = {toggle() {}, contains() { return false; }};
+        for (const id of ['in', 'out', 'all', 'follow', 'theme', 'position-layer']) {
+            nodes[id] = {classList};
+        }
+        let box;
+        const attrs = {'data-here': '480,320'};
+        const svg = {
+            viewBox: {baseVal: {width: 960, height: 640}},
+            getAttribute: name => attrs[name],
+            setAttribute(name, value) {
+                attrs[name] = value;
+                if (name === 'viewBox') box = value.split(' ').map(Number);
+            },
+            removeAttribute(name) { delete attrs[name]; },
+            getScreenCTM() { return {a: 1, b: 0}; },
+            querySelectorAll() { return []; },
+            addEventListener() {},
+        };
+        const p = {};
+        const enodia = {state: '', pressed: []};
+        vm.runInNewContext(script, {
+            URLSearchParams,
+            window: {enodia, addEventListener() {}, matchMedia() { return {matches: false}; }},
+            document: {documentElement: {classList},
+                getElementById: id => id === 'map' ? svg : nodes[id], querySelector: () => p},
+            history: {replaceState() {}}, sessionStorage: {setItem() {}},
+            location: {pathname: '/guide'},
+        });
+        nodes.follow.onclick();
+        const zoomed = box;
+        assert.equal(zoomed[2], 240);
+        enodia.updatePosition(lost);
+        assert.deepEqual(box, zoomed);
+        assert.equal(p.textContent, 'Waiting');
+        assert.equal(attrs['data-here'], undefined);
+        enodia.updatePosition(located);
+        assert.equal(box[2], zoomed[2]);
+        assert.notEqual(box[0], zoomed[0]);
+        assert.equal(p.textContent, 'Found');
+        assert.match(nodes['position-layer'].innerHTML, /class="you here"/);
+        nodes.all.onclick();
+        enodia.updatePosition(lost);
+        assert.equal(box[2], 960);
+    """
+    result = subprocess.run(
+        [node, "-e", check],
+        input=json.dumps(
+            {"script": script, "lost": json.loads(lost), "located": json.loads(located)}
+        ),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_the_live_map_keeps_a_zoom_pressed_as_it_reloads_or_before_it_has_read_the_map():

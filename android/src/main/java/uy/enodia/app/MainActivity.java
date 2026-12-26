@@ -19,6 +19,7 @@ import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -76,6 +77,10 @@ public final class MainActivity extends Activity {
     private Button scanSettings;
     private Button stopButton;
     private WebView map;
+    private int guidePageNumber;
+    private String guideUrl;
+    private String pendingGuideUpdate;
+    private boolean guidePageReady;
     private String data;
     // The worker owns Python objects. It serializes observations and finalization.
     private PyObject session;
@@ -114,7 +119,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void status(String text, boolean throttled) {
                 if (!text.contentEquals(radioStatus.getText())) radioStatus.setText(text);
-                scanSettings.setVisibility(throttled ? View.VISIBLE : View.GONE);
+                scanSettings.setVisibility(throttled && Build.VERSION.SDK_INT >= 29 ? View.VISIBLE : View.GONE);
             }
             @Override public void failed(Exception error) { MainActivity.this.failed(error); }
         });
@@ -159,6 +164,17 @@ public final class MainActivity extends Activity {
         map.getSettings().setAllowFileAccess(false);
         map.getSettings().setAllowContentAccess(false);
         map.getSettings().setBlockNetworkLoads(true);
+        map.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (mode != Mode.GUIDE || guideUrl == null || !guideUrl.equals(url)) return;
+                guidePageReady = true;
+                if (pendingGuideUpdate != null) {
+                    String update = pendingGuideUpdate;
+                    pendingGuideUpdate = null;
+                    updateGuidePage(update);
+                }
+            }
+        });
         map.setVisibility(View.GONE);
         layout.addView(map, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -365,14 +381,22 @@ public final class MainActivity extends Activity {
     }
 
     private void showScanSettings() {
+        boolean developerOptions = Settings.Global.getInt(
+                getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1;
+        String path = "Opciones de desarrollador → Redes → Limitación de escaneo de Wi-Fi";
+        String instructions = "En Ajustes, entrá en " + path + " y desactivá ese interruptor.";
+        if (!developerOptions) {
+            instructions += " En un Samsung, primero abrí Acerca del teléfono o de la tablet → "
+                    + "Información de software y tocá siete veces Número de compilación.";
+        }
         new AlertDialog.Builder(this).setTitle("Límite de escaneo de Android")
                 .setMessage("Con la limitación activa, Android admite hasta cuatro solicitudes en dos minutos. "
-                        + "Para probar una cadencia más rápida en esta tablet, desactivá «Limitación de escaneo "
-                        + "de Wi-Fi» en las opciones de desarrollador.")
+                        + instructions)
                 .setNegativeButton("Cerrar", null)
-                .setPositiveButton("Abrir opciones", (dialog, which) -> {
+                .setPositiveButton(developerOptions ? "Abrir opciones" : "Abrir Ajustes", (dialog, which) -> {
                     try {
-                        startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+                        startActivity(new Intent(developerOptions
+                                ? Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS : Settings.ACTION_SETTINGS));
                     } catch (ActivityNotFoundException error) {
                         alert("Buscá «Opciones de desarrollador» en Ajustes de Android.");
                     }
@@ -414,7 +438,7 @@ public final class MainActivity extends Activity {
             return requested == Mode.GUIDE ? session.callAttr("preview") : null;
         }, preview -> {
             showMode(requested, "Esperando datos…");
-            if (preview != null) showPage(preview.toString());
+            if (preview != null) showGuidePage(preview.toString());
             showProgress();
             startSensors();
         });
@@ -458,7 +482,9 @@ public final class MainActivity extends Activity {
         readingWifi = true;
         Mode source = mode;
         work(() -> {
-            PyObject answer = session.callAttr("observe", payload, now, wall);
+            PyObject answer = source == Mode.GUIDE
+                    ? session.callAttr("observe", payload, now, wall, true)
+                    : session.callAttr("observe", payload, now, wall);
             if (answer == null || source == Mode.MAP && answer.toInt() == 0) return null;
             var snapshot = new JSONObject(session.get("wifi").callAttr("snapshot").toString());
             return source == Mode.GUIDE
@@ -469,7 +495,7 @@ public final class MainActivity extends Activity {
             if (source != mode || update == null) return;
             if (update.page() != null) {
                 guideStatus = update.position();
-                showPage(update.page());
+                updateGuidePage(update.page());
             }
             scanner.markReading(update.snapshot().optLong("timestamp"));
             JSONArray seen = update.snapshot().optJSONArray("networks");
@@ -512,8 +538,27 @@ public final class MainActivity extends Activity {
     }
 
     private void showPage(String html) {
+        guideUrl = null;
+        pendingGuideUpdate = null;
         map.setVisibility(View.VISIBLE);
         map.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+    }
+
+    private void showGuidePage(String html) {
+        guideUrl = "https://enodia.invalid/guide/" + ++guidePageNumber;
+        guidePageReady = false;
+        pendingGuideUpdate = null;
+        map.setVisibility(View.VISIBLE);
+        map.loadDataWithBaseURL(guideUrl, html, "text/html", "UTF-8", guideUrl);
+    }
+
+    private void updateGuidePage(String html) {
+        if (guidePageReady) {
+            String update = "window.enodia.updatePosition(JSON.parse(" + JSONObject.quote(html) + "))";
+            map.evaluateJavascript(update, null);
+        } else {
+            pendingGuideUpdate = html;
+        }
     }
 
     private PyObject engine(String module) {
