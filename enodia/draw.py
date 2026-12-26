@@ -745,6 +745,7 @@ def live_map(
     written: float | None = None,
     band: Band | None = None,
     gps: tuple[Place, float | None] | None = None,
+    routes: Sequence[Line] = (),
 ) -> str:
     """One moment of `--locate --watch`, as a page that reloads itself every interval.
 
@@ -780,6 +781,7 @@ def live_map(
     answer within that ring is as near as this GPS can tell.
 
     `interval=None` leaves page updates to the host, such as the Android app.
+    Each line in `routes` draws a saved walk under its fingerprints.
     """
     places = mapped_places(known)
     frame = Frame.around(places or [(0.0, 0.0)], width)
@@ -796,6 +798,12 @@ def live_map(
     ]
     if streets is not None:
         out += _background(frame, streets)
+    out += [
+        f'<path d="{_path(frame, route)}" fill="none" stroke="{ROUTE}" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.75"/>'
+        for route in routes
+        if len(route) > 1
+    ]
     state = "lost" if found is None else "unsure" if found.uncertain else "here"
     colour = STATES[state][0]
     if band is not None and band.pieces:

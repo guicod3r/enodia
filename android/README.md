@@ -6,10 +6,11 @@ Buscá **Android preview** en [GitHub Actions](https://github.com/guicod3r/enodi
 
 1. Activá Wi-Fi y ubicación. Abrí Enodia, elegí **Mapear** y concedé ubicación precisa al usar la app.
 2. Esperá a que suban los contadores de escaneos nuevos y GPS. Caminá varias cuadras con Enodia visible. Elegí un recorrido que pase por calles con nombre en OpenStreetMap.
-3. Tocá **Terminar y crear mapa** cuando haya conexión a Internet. Enodia busca las calles con Overpass y superpone las observaciones Wi-Fi con el recorrido GPS. La consulta envía el área aproximada del recorrido. El registro Wi-Fi y el GPS quedan en la tablet. Si la consulta falla, volvé a tocar **Mapear** y elegí el recorrido pendiente para reintentar.
-4. Tocá **Guiarme** y volvé a recorrer una parte del mapa. La posición se estima con las redes Wi-Fi y el mapa guardado. Este modo funciona sin conexión a Internet y usa Wi-Fi como fuente de posición.
+3. Tocá **Terminar y crear mapa** cuando haya conexión a Internet. La tablet registra el GPS. Enodia usa la geometría y los nombres de OpenStreetMap para ubicar las lecturas de Wi-Fi sobre las calles recorridas. La consulta a Overpass envía el área aproximada del recorrido. El registro Wi-Fi y el GPS quedan en la tablet. Si la consulta falla, volvé a tocar **Mapear** y elegí el recorrido pendiente para reintentar.
+4. En **Mapas** podés volver a abrir tus recorridos, consultar sus redes o elegir **Combinar** para guardar varios juntos. Sobre la misma cuadra, las firmas de cada recorrido quedan disponibles como alternativas. Los recorridos anteriores aparecen automáticamente después de actualizar la app.
+5. Tocá **Guiarme**, elegí un mapa y volvé a recorrer una parte. La posición se estima con las redes que se reciben y las firmas del mapa elegido. Guíarte funciona sin conexión a Internet. Durante ambos modos, el botón **Redes** muestra el registro de los puntos de acceso detectados y la pantalla indica si la tablet se asoció a una red.
 
-Android decide la cadencia efectiva. Si el contador Wi-Fi se frena después de unos escaneos, buscá **Limitación de búsqueda/escaneo de Wi-Fi** en las opciones de desarrollador y desactivala para esta prueba. Dejá la app visible. Anotá cuántos escaneos nuevos llegaron en dos minutos y en qué parte de la vuelta aparece tu posición. [Documentación de Android](https://developer.android.com/develop/connectivity/wifi/wifi-scan#throttling)
+Con el límite de Android activo, Enodia pide un escaneo aproximadamente cada 31 segundos y aprovecha los resultados nuevos que Android obtenga entre pedidos. Android puede aplazar una solicitud. La pantalla muestra la antigüedad de la última lectura y cuándo se vuelve a intentar. Para probar un ritmo más rápido, abrí **Opciones de escaneo Wi-Fi** en Enodia y desactivá **Limitación de búsqueda/escaneo de Wi-Fi** en las opciones de desarrollador de Android. Dejá la app visible durante la prueba. [Documentación de Android](https://developer.android.com/develop/connectivity/wifi/wifi-scan#throttling)
 
 ## Compilar desde el código
 
@@ -17,7 +18,7 @@ Requiere JDK 17, Python 3.11, Gradle 8.10.2 y las herramientas de Android SDK 35
 
 ```sh
 sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-gradle -p android assembleDebug lintDebug
+gradle -p android assembleDebug lintDebug testDebugUnitTest
 ```
 
 El APK queda en `android/build/outputs/apk/debug/enodia-android-debug.apk`. Para actualizar una instalación y conservar sus mapas, usá APKs firmados con la misma clave. Cada compilación de GitHub Actions usa la clave de depuración de su propio runner.

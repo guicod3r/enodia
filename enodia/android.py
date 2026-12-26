@@ -8,9 +8,10 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+from enodia.android_maps import Library, svg_page
 from enodia.crossings import notebook_from_gps, notebook_text
 from enodia.draw import live_map, svg_map
-from enodia.fingerprint import InView, LiveRun, Pace, add_outing, read_map
+from enodia.fingerprint import InView, LiveRun, Pace, add_outing
 from enodia.geocode import around, drawn_surroundings, post_overpass, surroundings_query
 from enodia.geotag import read_gps
 from enodia.netlog import (
@@ -19,11 +20,12 @@ from enodia.netlog import (
     NetworkLog,
     address,
     network_from_json,
+    network_to_json,
     new_outing,
     number,
 )
 from enodia.reconcile import reconcile
-from enodia.streets import StreetMap, read_streets, write_streets
+from enodia.streets import read_streets, write_streets
 from enodia.track import GpsTrack
 
 
@@ -49,6 +51,17 @@ class AndroidWifi:
 
     def __init__(self, started_us: int) -> None:
         self.latest = started_us
+        self.last_scan: LogRecord | None = None
+
+    def snapshot(self) -> str:
+        scan = self.last_scan
+        return json.dumps(
+            {
+                "timestamp": self.latest,
+                "networks": [network_to_json(one) for one in scan.networks] if scan else [],
+            },
+            ensure_ascii=False,
+        )
 
     def observe(self, payload: str, now_us: int, wall_ms: int, cycle: int) -> LogRecord | None:
         changed = {}
@@ -62,7 +75,7 @@ class AndroidWifi:
         if not changed:
             return None
         self.latest = max(row["timestamp"] for row in changed.values())
-        return LogRecord(
+        self.last_scan = LogRecord(
             SCAN_EVENT,
             time=_moment(wall_ms, now_us, self.latest),
             boottime=self.latest / 1_000_000,
@@ -79,12 +92,14 @@ class AndroidWifi:
                         "frequency": row.get("frequency"),
                         "signal_dbm": row.get("rssi"),
                         "security": _security(row.get("capabilities") or ""),
+                        "connected": row.get("connected") is True,
                         "seen_ms_ago": (self.latest - row["timestamp"]) // 1_000,
                     }
                 )
                 for bssid, row in changed.items()
             ],
         )
+        return self.last_scan
 
 
 class Capture:
@@ -197,30 +212,18 @@ def build_map(root: Path, walk: Path) -> str:
     partial = output.with_suffix(".tmp")
     partial.write_text(picture, encoding="utf-8")
     partial.replace(output)
-    return (
-        '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
-        "<style>body{margin:0}svg{display:block;width:100%;height:auto}</style>" + picture
-    )
+    return svg_page(picture)
 
 
 class Guide:
     """Feed Android Wi-Fi scans into Enodia's live fingerprint locator."""
 
-    def __init__(self, data: str, started_us: int) -> None:
-        root = Path(data)
-        self.known = read_map(root / "fingerprints.jsonl")
+    def __init__(self, data: str, started_us: int, map_id: str | None = None) -> None:
+        library = Library(Path(data))
+        sources = library.get(map_id).walks if map_id else tuple(library.fingerprints)
+        self.known, self.streets, self.routes = library.content(sources)
         if not self.known:
             raise ValueError("Primero generá un mapa con Mapear.")
-        maps = [
-            read_streets(p.parent / "streets.jsonl") for p in (root / "walks").glob("*/map.svg")
-        ]
-        self.streets = StreetMap(
-            roads=tuple(dict.fromkeys(road for drawn in maps for road in drawn.roads)),
-            buildings=tuple(dict.fromkeys(shape for drawn in maps for shape in drawn.buildings)),
-            water=tuple(dict.fromkeys(shape for drawn in maps for shape in drawn.water)),
-            rivers=tuple(dict.fromkeys(shape for drawn in maps for shape in drawn.rivers)),
-            parks=tuple(dict.fromkeys(shape for drawn in maps for shape in drawn.parks)),
-        )
         self._pending: deque[InView] = deque()
         self._recent: deque[tuple[float, float]] = deque(maxlen=12)
         self.wifi = AndroidWifi(started_us)
@@ -228,7 +231,15 @@ class Guide:
         self.steps = run.follow(iter(self._pending.popleft, None), lambda: self.wifi.latest / 1e6)
 
     def preview(self) -> str:
-        return live_map(self.known, None, (), "Esperando un escaneo Wi-Fi", self.streets, None)
+        return live_map(
+            self.known,
+            None,
+            (),
+            "Esperando una lectura Wi-Fi",
+            self.streets,
+            None,
+            routes=self.routes,
+        )
 
     def observe(self, payload: str, now_us: int, wall_ms: int) -> str | None:
         scan = self.wifi.observe(payload, now_us, wall_ms, 1)
@@ -242,4 +253,6 @@ class Guide:
         said = "Sin coincidencia en el mapa" if shown is None else shown.place.describe()
         if shown is not None and step.found is None:
             said = f"Última posición estimada · {said}"
-        return live_map(self.known, shown, tuple(self._recent), said, self.streets, None)
+        return live_map(
+            self.known, shown, tuple(self._recent), said, self.streets, None, routes=self.routes
+        )

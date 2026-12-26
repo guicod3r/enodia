@@ -1,11 +1,12 @@
 import json
+from datetime import UTC, datetime
 
 import pytest
 
-from enodia import android
-from enodia.fingerprint import read_map
+from enodia import android, android_maps
+from enodia.fingerprint import Fingerprint, Place, read_map, write_map
 from enodia.geotag import read_gps
-from enodia.netlog import read_log
+from enodia.netlog import NetworkLog, SeenNetwork, read_log
 
 WALL_MS = 1_800_000_000_000
 START_US = 10_000_000
@@ -41,6 +42,7 @@ def test_android_scan_retains_new_sightings_without_claiming_sweep_coverage():
         ("Wi-Fi 2", 0, "psk"),
         ("Wi-Fi 3", 250, "psk"),
     ]
+    assert json.loads(wifi.snapshot())["timestamp"] == START_US + 500_000
     assert wifi.observe(json.dumps(rows), now, WALL_MS, 2) is None
 
 
@@ -109,3 +111,57 @@ def test_android_captures_builds_and_guides_with_saved_map(tmp_path, monkeypatch
     assert 'http-equiv="refresh"' not in page
     assert guide.observe(rows, started + 700_000, WALL_MS + 130_700) is None
     assert len(requests) == 2  # The locator and a retried build use the saved geometry.
+
+
+def test_library_reopens_old_maps_and_keeps_alternative_signatures_when_merging(tmp_path):
+    date = datetime.fromtimestamp(WALL_MS / 1_000, tz=UTC)
+    here = Place("Enodia y Uno", "Enodia y Dos", 0.5, -34.9, -56.2, 90)
+    there = Place("Enodia y Dos", "Enodia y Tres", 0.5, -34.9, -56.199, 90)
+    fingerprints = []
+    for token, index, place in (
+        ("aaaa1111", 1, here),
+        ("bbbb2222", 2, here),
+        ("bbbb2222", 3, there),
+    ):
+        walk = tmp_path / "walks" / token
+        walk.mkdir(parents=True, exist_ok=True)
+        (walk / "map.svg").write_text("<svg></svg>", encoding="utf-8")
+        network = SeenNetwork(
+            ssid=f"Wi-Fi {index}",
+            bssid=access_point(index, START_US)["bssid"],
+            security="psk",
+            signal_dbm=-58,
+            signal_percent=None,
+            frequency=2412,
+            connected=index == 2,
+        )
+        NetworkLog(walk / "wifi.jsonl").record_scan([network])
+        outing = f"{date:%Y-%m-%d}/{token}"
+        fingerprints.append(Fingerprint(place, (network,), outing, f"{outing}#{index}", date))
+    write_map(tmp_path / "fingerprints.jsonl", fingerprints)
+
+    data = str(tmp_path)
+    assert {one["id"] for one in json.loads(android_maps.list_maps(data))} == {
+        "aaaa1111",
+        "bbbb2222",
+    }
+    assert "<svg>" in android_maps.open_map(data, "aaaa1111")
+    merged = android_maps.merge_maps(data, '["aaaa1111", "bbbb2222"]', "Mis cuadras")
+    assert android_maps.merge_maps(data, json.dumps([merged, "aaaa1111"]), "") == merged
+    assert android_maps.open_map(data, merged).count('class="fingerprint"') == 3
+    networks = json.loads(android_maps.map_networks(data, merged))
+    assert {network["ssid"] for network in networks} == {"Wi-Fi 1", "Wi-Fi 2", "Wi-Fi 3"}
+    assert next(network for network in networks if network["ssid"] == "Wi-Fi 2")["connected"]
+
+    for index, target in ((1, "Enodia y Uno"), (2, "Enodia y Uno"), (3, "Enodia y Tres")):
+        guide = android.Guide(data, START_US, merged)
+        page = guide.observe(
+            json.dumps([access_point(index, START_US + 200_000)]), START_US + 300_000, WALL_MS
+        )
+        assert page is not None
+        assert target in page
+        assert "Sin coincidencia en el mapa" not in page
+
+    original = android.Guide(data, START_US, "aaaa1111")
+    other = json.dumps([access_point(2, START_US + 200_000)])
+    assert "Sin coincidencia en el mapa" in original.observe(other, START_US + 300_000, WALL_MS)
