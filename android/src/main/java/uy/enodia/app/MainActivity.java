@@ -17,7 +17,6 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
-import android.view.WindowManager;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -190,7 +189,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         visible = false;
-        stopSensors();
         super.onStop();
     }
 
@@ -225,8 +223,6 @@ public final class MainActivity extends Activity {
         libraryButton.setEnabled(next == Mode.IDLE);
         status.setText(message);
         radioStatus.setText("");
-        if (active) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private void chooseWalk() {
@@ -440,6 +436,7 @@ public final class MainActivity extends Activity {
             showMode(requested, "Esperando datos…");
             if (preview != null) showGuidePage(preview.toString());
             showProgress();
+            SessionService.start(this, requested == Mode.MAP);
             startSensors();
         });
     }
@@ -522,6 +519,7 @@ public final class MainActivity extends Activity {
 
     private void stop() {
         stopSensors();
+        SessionService.stop(this);
         if (mode == Mode.MAP) {
             finishMap(() -> session.callAttr("finish"));
         } else {
@@ -589,6 +587,7 @@ public final class MainActivity extends Activity {
         Log.w(TAG, "Enodia could not complete the operation", error);
         readingWifi = false;
         stopSensors();
+        SessionService.stop(this);
         showMode(Mode.IDLE, "La operación quedó incompleta.");
         alert(error.getMessage() == null ? "No se pudo completar la operación." : error.getMessage());
     }
